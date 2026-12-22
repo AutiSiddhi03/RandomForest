@@ -1,13 +1,17 @@
-import pickle
 from pathlib import Path
 
-import pandas as pd
+import numpy as np
+import onnxruntime as rt
 from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
 
-with open(Path(__file__).parent / "random.pkl", "rb") as f:
-    model = pickle.load(f)
+session = rt.InferenceSession(
+    str(Path(__file__).parent / "model.onnx"), providers=["CPUExecutionProvider"]
+)
+FEATURES = ["Age", "Gender", "Blood Type", "Medical Condition",
+            "Insurance Provider", "Billing Amount", "Admission Type", "Medication"]
+CLASSES = ["Abnormal", "Inconclusive", "Normal"]
 
 # Assumes LabelEncoder (alphabetical order) was used in training.
 # Change these lists if your notebook encoded them differently.
@@ -31,7 +35,7 @@ def home():
 def predict():
     data = request.get_json(silent=True) or {}
     row = {}
-    for name in model.feature_names_in_:
+    for name in FEATURES:
         value = data.get(name)
         if name in OPTIONS:
             if value not in OPTIONS[name]:
@@ -46,8 +50,9 @@ def predict():
             if number is None or not low <= number <= high:
                 return jsonify(error=f"{name} must be between {low} and {high}."), 400
             row[name] = number
-    probs = model.predict_proba(pd.DataFrame([row]))[0]
-    scores = {str(c): round(float(p) * 100, 1) for c, p in zip(model.classes_, probs)}
+    x = np.array([[row[n] for n in FEATURES]], dtype=np.float32)
+    probs = session.run(None, {"x": x})[1][0]
+    scores = {str(c): round(float(p) * 100, 1) for c, p in zip(CLASSES, probs)}
     return jsonify(prediction=max(scores, key=scores.get), scores=scores)
 
 
